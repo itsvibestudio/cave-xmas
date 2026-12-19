@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프레임 카메라</title>
+<meta name="claude:search" content="아이패드용 네컷 프레임 카메라 웹앱. 사진 네 장을 찍어 2x2 세로형 네컷 사진에 채우고 빨간 크리스마스 프레임(눈 도트와 눈사람, 트리, 선물 패턴)의 JPG 한 장으로 저장한다. 짙은 빨강 카메라 화면에 네컷 미리보기와 조작 패널이 놓인 구성. 포토부스, 네컷 사진 스타일 촬영 도구.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+KR:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+/* 레이아웃: 가로(아이패드)는 촬영 화면+네컷 사진 왼쪽, 조작 패널 오른쪽. 세로는 위아래로 쌓이고 페이지가 스크롤됨. 카메라 앱이라 어두운 단일 테마. */
+:root{--bg:#1d0a0c;--panel:#2b1013;--line:#55262b;--text:#f6eee2;--muted:#c4a4a2;--accent:#f0c65c;
+  --ui:"IBM Plex Sans KR",-apple-system,"Apple SD Gothic Neo",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased;touch-action:manipulation}
+button,input,label{font:inherit;color:inherit}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{height:100%;overflow-y:auto;display:flex;flex-direction:column}
+@media (min-width:900px) and (orientation:landscape){.app{overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 348px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+
+<style>
+.stage{position:relative;flex:1 0 70%;min-height:380px;min-width:0;display:flex;align-items:center;justify-content:center;gap:18px;padding:16px;overflow:hidden}
+.stage canvas{display:block;flex:none;background:#000;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#live{border-radius:6px}
+#strip{cursor:pointer;border-radius:3px}
+#cam{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.badge{position:absolute;top:24px;left:24px;font-family:var(--mono);font-size:12px;letter-spacing:.04em;padding:4px 9px;border-radius:99px;background:rgba(0,0,0,.65);color:#fff}
+.badge.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff4d4d;margin-right:6px;vertical-align:1px}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--mono);font-size:min(30vw,180px);color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.6);pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#flash.on{opacity:.85;transition:none}
+@media (min-width:900px) and (orientation:landscape){.stage{height:100%;min-height:0}}
+</style>
+<main class="stage" id="stage">
+  <canvas id="live" width="800" height="560" aria-label="촬영 화면" hidden></canvas>
+  <canvas id="strip" width="400" height="600" aria-label="네컷 사진. 컷을 누르면 그 컷을 다시 찍을 수 있습니다."></canvas>
+  <video id="cam" playsinline muted autoplay></video>
+  <span class="badge" id="badge">예시 화면</span>
+  <div id="count" hidden></div>
+  <div id="flash"></div>
+</main>
+
+<style>
+.panel{flex:none;background:var(--panel);border-top:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.panel h1{font-size:17px;font-weight:600;margin:0}
+.panel .mode{margin:2px 0 0;color:var(--muted);font-size:13px}
+.group{display:flex;flex-direction:column;gap:7px;min-width:0}
+.group h2{margin:0;font-size:12px;font-weight:500;color:var(--muted);letter-spacing:.02em}
+.chips{display:flex;gap:7px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 13px;border-radius:10px;border:1px solid var(--line);background:transparent;cursor:pointer;white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--text);color:#14161a;border-color:var(--text);font-weight:600}
+.chip i{width:14px;height:14px;border-radius:50%;border:1px solid rgba(128,128,128,.6)}
+.sub{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.textbtn{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;border:1px dashed var(--line);color:var(--muted);cursor:pointer;background:transparent}
+#caption{flex:1 1 150px;min-width:0;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#14161b}
+.actions{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;margin-top:2px}
+.side{display:flex;gap:8px;flex-wrap:wrap}
+.side.right{justify-content:flex-end}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:#3a171b;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#2a1503;font-weight:600}
+.btn:disabled{opacity:.4;cursor:default}
+.shutter{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:transparent;padding:4px;cursor:pointer;display:grid;place-items:center}
+.shutter::after{content:"";width:100%;height:100%;border-radius:50%;background:#fff;transition:transform .1s}
+.shutter:active::after{transform:scale(.88)}
+.shoot{width:auto;height:auto;border-radius:14px;border:0;background:#fff;color:#14161a;font-weight:600;padding:0 20px;min-height:56px}
+.shoot::after{display:none}
+.finish{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.finish .btn{padding:0 6px;white-space:normal;text-align:center;line-height:1.25}
+#msg{margin:0;min-height:1.4em;font-size:13px;color:var(--muted)}
+@media (min-width:900px) and (orientation:landscape){
+  .panel{border-top:0;border-left:1px solid var(--line);padding:22px 20px;gap:18px;overflow-y:auto}
+  .actions{margin-top:auto}
+}
+</style>
+<aside class="panel">
+  <div class="actions">
+    <div class="side">
+      <button class="btn" id="flip" type="button" hidden>전환</button>
+      <button class="btn" id="timer" type="button" hidden>타이머 3초</button>
+    </div>
+    <div>
+      <button class="shutter" id="shutter" type="button" aria-label="한 컷 촬영" hidden></button>
+      <label class="shutter shoot" id="shoot" for="camFile">사진 찍기</label>
+      <input id="camFile" type="file" accept="image/*" capture="user" hidden>
+    </div>
+    <div class="side right">
+      <button class="btn" id="burst" type="button" hidden>연속 촬영</button>
+    </div>
+  </div>
+  <div class="finish">
+    <button class="btn" id="reset" type="button" disabled>처음부터 다시찍기</button>
+    <button class="btn primary" id="save" type="button" disabled>저장하기</button>
+    <button class="btn" id="insta" type="button" disabled>인스타 업로드</button>
+  </div>
+  <p id="msg" aria-live="polite"></p>
+</aside>
+
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var stage=$("stage"),strip=$("strip"),sctx=strip.getContext("2d",{willReadFrequently:true}),
+    live=$("live"),lctx=live.getContext("2d",{willReadFrequently:true}),video=$("cam");
+
+/* ---------- 상태 ---------- */
+var now=new Date();
+function pad(n){return String(n).padStart(2,"0")}
+var today=now.getFullYear()+". "+pad(now.getMonth()+1)+". "+pad(now.getDate());
+var S={filter:"none",color:"black",caption:"",facing:"user",timer:3};
+try{var saved=JSON.parse(localStorage.getItem("frame-camera")||"{}");
+  ["filter","color","facing","timer"].forEach(function(k){if(k in saved)S[k]=saved[k]});}catch(e){}
+function persist(){try{localStorage.setItem("frame-camera",JSON.stringify({filter:S.filter,color:S.color==="custom"?"black":S.color,facing:S.facing,timer:S.timer}))}catch(e){}}
+
+var liveOK=false,stream=null,raf=0,busy=false;
+var shots=[null,null,null,null],active=0,customFrame=null;
+function filled(){return shots.filter(Boolean).length}
+function nextEmpty(){for(var i=0;i<4;i++)if(!shots[i])return i;return -1}
+
+/* ---------- 필터 (픽셀 행렬) ---------- */
+function sat(s,c,o){var a=.299*(1-s),b=.587*(1-s),d=.114*(1-s);c=c||1;o=o||[0,0,0];
+  return [(a+s)*c,b*c,d*c,o[0], a*c,(b+s)*c,d*c,o[1], a*c,b*c,(d+s)*c,o[2]]}
+var FILTERS={
+  none:{name:"원본"},
+  skin:{name:"뽀얀 피부톤",soft:.42,m:sat(1.03,.95,[27,21,24])},
+  mono:{name:"흑백",m:sat(0,1.12,[-10,-10,-10])},
+  sepia:{name:"세피아",m:[.393,.769,.189,0,.349,.686,.168,0,.272,.534,.131,0],vig:.25},
+  film:{name:"필름",m:[1.04,0,0,14, 0,.98,0,10, 0,0,.88,22],vig:.35},
+  cool:{name:"쿨",m:[.92,0,0,0, 0,1,0,4, 0,0,1.12,10]},
+  vivid:{name:"비비드",m:sat(1.45,1.06,[-6,-6,-6])},
+  vintage:{name:"빈티지",m:sat(.7,.94,[26,18,8]),vig:.45}
+};
+var softC=document.createElement("canvas"),softX=softC.getContext("2d");
+function applyFilter(ctx,r){
+  var f=FILTERS[S.filter]||FILTERS.none;
+  if(f.soft){
+    var tw=Math.max(2,Math.ceil(r.w/6)),th=Math.max(2,Math.ceil(r.h/6));
+    if(softC.width!==tw||softC.height!==th){softC.width=tw;softC.height=th}
+    softX.drawImage(ctx.canvas,r.x,r.y,r.w,r.h,0,0,tw,th);
+    ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();
+    ctx.globalAlpha=f.soft;ctx.imageSmoothingEnabled=true;try{ctx.imageSmoothingQuality="high"}catch(e){}
+    ctx.drawImage(softC,0,0,tw,th,r.x,r.y,r.w,r.h);ctx.restore();
+  }
+  if(f.m){
+    var img=ctx.getImageData(r.x,r.y,r.w,r.h),d=img.data,m=f.m;
+    for(var i=0,n=d.length;i<n;i+=4){var R=d[i],G=d[i+1],B=d[i+2];
+      d[i]=m[0]*R+m[1]*G+m[2]*B+m[3];d[i+1]=m[4]*R+m[5]*G+m[6]*B+m[7];d[i+2]=m[8]*R+m[9]*G+m[10]*B+m[11];}
+    ctx.putImageData(img,r.x,r.y);
+  }
+  if(f.vig){
+    var cx=r.x+r.w/2,cy=r.y+r.h/2,rad=Math.hypot(r.w,r.h)/2;
+    var g=ctx.createRadialGradient(cx,cy,rad*.45,cx,cy,rad);
+    g.addColorStop(0,"rgba(0,0,0,0)");g.addColorStop(1,"rgba(0,0,0,"+f.vig+")");
+    ctx.fillStyle=g;ctx.fillRect(r.x,r.y,r.w,r.h);
+  }
+}
+
+/* ---------- 네컷 스트립: 1200 x 3600 기준 ---------- */
+var COLORS={
+  black:{name:"블랙",bg:"#111214",ink:"#f4f1ea"},
+  custom:{name:"내 프레임",bg:"#111214",ink:"#f4f1ea"}
+};
+var OUT_W=1200,OUT_H=1800;
+function geo(W,H){
+  var m=W*.05,gap=W*.035,top=H*.065,foot=H*.135,pw=(W-2*m-gap)/2,ph=(H-top-foot-gap)/2,rects=[];
+  for(var i=0;i<4;i++){rects.push({x:Math.round(m+(i%2)*(pw+gap)),y:Math.round(top+Math.floor(i/2)*(ph+gap)),w:Math.round(pw),h:Math.round(ph)})}
+  return{rects:rects,top:top,footY:H-foot,foot:foot};
+}
+var G0=geo(OUT_W,OUT_H).rects[0],SLOT_ASPECT=G0.w/G0.h;
+
+/* ---------- 크리스마스 프레임 장식: 빨간 바탕 + 눈 도트 + 작은 아이콘 패턴 ---------- */
+function rng(seed){var s=seed;return function(){s=(s*1103515245+12345)&0x7fffffff;return s/0x7fffffff}}
+function icoTree(ctx,u){
+  ctx.fillStyle="#6b4a35";ctx.fillRect(-u*.09,u*.3,u*.18,u*.2);
+  ctx.fillStyle="#2f7d4f";
+  [[-.42,.02,.3],[-.2,.22,.36],[.04,.36,.42]].forEach(function(t){ctx.beginPath();ctx.moveTo(0,t[0]*u);ctx.lineTo(t[2]*u,t[1]*u);ctx.lineTo(-t[2]*u,t[1]*u);ctx.closePath();ctx.fill()});
+  ctx.fillStyle="#f6e7c8";ctx.beginPath();ctx.arc(0,-u*.44,u*.07,0,7);ctx.fill();
+}
+function icoGift(ctx,u){
+  ctx.fillStyle="#f3e6cf";ctx.fillRect(-u*.36,-u*.2,u*.72,u*.62);
+  ctx.fillStyle="#2f7d4f";ctx.fillRect(-u*.07,-u*.2,u*.14,u*.62);ctx.fillRect(-u*.36,-u*.02,u*.72,u*.13);
+  ctx.beginPath();ctx.ellipse(-u*.14,-u*.3,u*.14,u*.09,-.5,0,7);ctx.ellipse(u*.14,-u*.3,u*.14,u*.09,.5,0,7);ctx.fill();
+}
+function icoSnowman(ctx,u){
+  ctx.fillStyle="#fbf7ef";ctx.beginPath();ctx.arc(0,u*.1,u*.38,0,7);ctx.fill();
+  ctx.fillStyle="#24523a";ctx.fillRect(-u*.24,-u*.5,u*.48,u*.28);ctx.fillRect(-u*.36,-u*.26,u*.72,u*.08);
+  ctx.fillStyle="#2b2222";ctx.beginPath();ctx.arc(-u*.13,u*.04,u*.035,0,7);ctx.arc(u*.13,u*.04,u*.035,0,7);ctx.fill();
+  ctx.fillStyle="#f08a3c";ctx.beginPath();ctx.moveTo(0,u*.1);ctx.lineTo(u*.2,u*.16);ctx.lineTo(0,u*.2);ctx.closePath();ctx.fill();
+  ctx.fillStyle="rgba(240,130,130,.6)";ctx.beginPath();ctx.arc(-u*.22,u*.18,u*.05,0,7);ctx.arc(u*.22,u*.18,u*.05,0,7);ctx.fill();
+}
+var ICONS=[icoSnowman,icoTree,icoGift];
+function drawBackdrop(ctx,W,H,g){
+  ctx.fillStyle="#9c1f27";ctx.fillRect(0,0,W,H);
+  var r=rng(1225),step=W/13,i,j,x,y,tw=W*.56,ty=g.footY+g.foot*.46;
+  ctx.fillStyle="#f6e7c8";
+  for(j=0;j*step*.9<H+step;j++)for(i=0;i<14;i++){
+    x=(i+(j%2?.5:0))*step+(r()-.5)*step*.35;y=j*step*.9+(r()-.5)*step*.35;var rad=W*(.0035+r()*.002);
+    if(Math.abs(x-W/2)<tw/2+step*.3&&Math.abs(y-ty)<g.foot*.46)continue;
+    ctx.beginPath();ctx.arc(x,y,rad,0,7);ctx.fill();}
+  var sx=W/5,sy=sx*.86,u=W*.085,k=0,r2=rng(77);
+  for(j=0;j*sy<H+sy;j++)for(i=-1;i<6;i++){
+    x=(i+(j%2?.5:0)+.25)*sx;y=j*sy+sy*.3;var a=(r2()-.5)*.5,ic=ICONS[(k++)%3];
+    if(Math.abs(x-W/2)<tw/2+u*.5&&Math.abs(y-ty)<g.foot*.5)continue;
+    ctx.save();ctx.translate(x,y);ctx.rotate(a);ic(ctx,u);ctx.restore();}
+}
+var logo=new Image();logo.onload=function(){paint()};logo.src="data:image/png;base64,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";
+function heart(ctx,x,y,s,rot,col){
+  ctx.save();ctx.translate(x,y);ctx.rotate(rot);ctx.fillStyle=col;ctx.beginPath();
+  ctx.moveTo(0,s*.9);
+  ctx.bezierCurveTo(-s*1.5,-s*.1,-s*.75,-s*1.15,0,-s*.4);
+  ctx.bezierCurveTo(s*.75,-s*1.15,s*1.5,-s*.1,0,s*.9);
+  ctx.fill();ctx.restore();
+}
+function drawFooter(ctx,W,H,g){
+  var f=g.foot;
+  ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#f6e7c8";
+  ctx.font="300 "+Math.round(f*.25)+'px "IBM Plex Sans KR","Apple SD Gothic Neo",sans-serif';
+  try{ctx.letterSpacing=Math.round(f*.02)+"px"}catch(e){}
+  ctx.fillText("헬스크리스마스",W/2,g.footY+f*.27,W*.56);
+  var hw=Math.min(ctx.measureText("헬스크리스마스").width,W*.56)/2,hy=g.footY+f*.27;
+  [-1,1].forEach(function(d){
+    heart(ctx,W/2+d*(hw+f*.17),hy,f*.1,d*.18,"#2f7d4f");
+    heart(ctx,W/2+d*(hw+f*.34),hy-f*.09,f*.06,-d*.25,"#ffd35a");
+  });
+  ctx.fillStyle="#f6e7c8";
+  try{ctx.letterSpacing="0px"}catch(e){}
+  if(logo.complete&&logo.naturalWidth){
+    var lh=f*.34,lw=lh*logo.naturalWidth/logo.naturalHeight;
+    ctx.drawImage(logo,W/2-lw/2,g.footY+f*.68-lh/2,lw,lh);
+  }
+}
+function cover(ctx,el,sw,sh,r,mirror,bias){
+  var k=Math.max(r.w/sw,r.h/sh),cw=r.w/k,ch=r.h/k,sx=(sw-cw)*(bias==null?.5:bias),sy=(sh-ch)/2;
+  ctx.save();
+  if(mirror){ctx.translate(r.x+r.w,r.y);ctx.scale(-1,1)}else ctx.translate(r.x,r.y);
+  try{ctx.drawImage(el,sx,sy,cw,ch,0,0,r.w,r.h)}catch(e){}
+  ctx.restore();
+}
+function camReady(){return liveOK&&video.readyState>=2&&video.videoWidth>0}
+function renderStrip(ctx,W,H,final){
+  var c=COLORS[S.color]||COLORS.black,g=geo(W,H);
+  drawBackdrop(ctx,W,H,g);
+  g.rects.forEach(function(r,i){
+    var s=shots[i],isLive=!s&&!final&&i===active&&camReady();
+    if(s)cover(ctx,s,s.width,s.height,r,false);
+    else if(isLive)cover(ctx,video,video.videoWidth,video.videoHeight,r,S.facing==="user");
+    else if(!final)cover(ctx,sample,sample.width,sample.height,r,false,[.15,.5,.85,.35][i]);
+    else{ctx.fillStyle="#000";ctx.fillRect(r.x,r.y,r.w,r.h)}
+    applyFilter(ctx,r);
+    if(!final&&!s&&!isLive){
+      ctx.fillStyle="rgba(10,12,16,.45)";ctx.fillRect(r.x,r.y,r.w,r.h);
+      ctx.fillStyle="rgba(255,255,255,.9)";ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.font="500 "+Math.round(r.h*.34)+'px "IBM Plex Mono",ui-monospace,Menlo,monospace';
+      ctx.fillText(String(i+1),r.x+r.w/2,r.y+r.h/2);
+    }
+  });
+  drawFooter(ctx,W,H,g);
+  if(!final&&active>=0){
+    var a=g.rects[active],lw=Math.max(2,W*.012);
+    ctx.strokeStyle="#ffffff";ctx.lineWidth=lw;ctx.strokeRect(a.x-lw/2,a.y-lw/2,a.w+lw,a.h+lw);
+  }
+}
+function paintLive(){
+  if(live.hidden||!camReady())return;
+  var r={x:0,y:0,w:live.width,h:live.height};
+  cover(lctx,video,video.videoWidth,video.videoHeight,r,S.facing==="user");applyFilter(lctx,r);
+}
+function paint(){renderStrip(sctx,strip.width,strip.height,false);paintLive()}
+function loop(){if(liveOK){paint();raf=requestAnimationFrame(loop)}}
+function layout(){
+  var cs=getComputedStyle(stage),bw=stage.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight),
+      bh=stage.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom);
+  if(bw<=0||bh<=0)return;
+  var dpr=Math.min(window.devicePixelRatio||1,2),gap=18;
+  var R=OUT_W/OUT_H,sh=bh,sw=sh*R,maxSw=liveOK?bw*.4:bw;
+  if(sw>maxSw){sw=maxSw;sh=sw/R}
+  strip.style.width=Math.floor(sw)+"px";strip.style.height=Math.floor(sh)+"px";
+  var k=Math.min(dpr,1500/sh);strip.width=Math.max(2,Math.round(sw*k));strip.height=Math.max(2,Math.round(sh*k));
+  live.hidden=!liveOK;
+  if(liveOK){
+    var lw=Math.min(bw-sw-gap,bh*SLOT_ASPECT),lh=lw/SLOT_ASPECT;
+    live.style.width=Math.floor(lw)+"px";live.style.height=Math.floor(lh)+"px";
+    var k2=Math.min(dpr,1100/lw);live.width=Math.max(2,Math.round(lw*k2));live.height=Math.max(2,Math.round(lh*k2));
+  }
+  paint();
+}
+if(window.ResizeObserver)new ResizeObserver(layout).observe(stage);else addEventListener("resize",layout);
+
+/* ---------- 예시 화면 ---------- */
+function makeSample(){
+  var c=document.createElement("canvas");c.width=2200;c.height=1200;var x=c.getContext("2d"),W=2200,H=1200;
+  var g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,"#3f6fb5");g.addColorStop(.5,"#f0b48a");g.addColorStop(.62,"#f6d3a6");
+  x.fillStyle=g;x.fillRect(0,0,W,H);
+  x.fillStyle="#fff3d6";x.beginPath();x.arc(W*.58,H*.5,110,0,7);x.fill();
+  [["#5d6f9c",.58,90],["#3f5380",.66,130],["#27375c",.76,100]].forEach(function(l,i){
+    x.fillStyle=l[0];x.beginPath();x.moveTo(0,H);
+    for(var px=0;px<=W;px+=20)x.lineTo(px,H*l[1]+Math.sin(px/(170+i*60)+i*2)*l[2]*.5+Math.sin(px/67+i)*14);
+    x.lineTo(W,H);x.fill();});
+  x.fillStyle="#1a2744";x.fillRect(0,H*.86,W,H*.14);
+  return c;
+}
+var sample=makeSample();
+
+/* ---------- 카메라 ---------- */
+function stopCam(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
+async function startCam(){
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia))return false;
+  stopCam();
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:S.facing,width:{ideal:1920},height:{ideal:1440}}});
+    video.srcObject=stream;await video.play();
+    if(!video.videoWidth)await new Promise(function(r){video.addEventListener("loadedmetadata",r,{once:true})});
+  }catch(e){stopCam();return false}
+  return true;
+}
+function setShot(el,w,h,mirror){
+  var i=active>=0?active:nextEmpty();if(i<0)return false;
+  var k=Math.min(1,1600/Math.max(w,h)),c=document.createElement("canvas");
+  c.width=Math.round(w*k);c.height=Math.round(h*k);var x=c.getContext("2d");
+  if(mirror){x.translate(c.width,0);x.scale(-1,1)}
+  x.drawImage(el,0,0,c.width,c.height);
+  shots[i]=c;active=nextEmpty();return true;
+}
+function progress(){
+  var n=filled();
+  say(n===4?"네 컷이 모두 찼습니다. 저장하거나, 바꿀 컷을 눌러 다시 찍으세요.":n+" / 4컷. 주황 테두리 컷이 다음에 채워집니다.");
+}
+function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
+async function countdown(sec){var cnt=$("count");for(var t=sec;t>0;t--){cnt.hidden=false;cnt.textContent=t;await wait(1000)}cnt.hidden=true}
+function snap(){
+  var fl=$("flash");fl.classList.add("on");requestAnimationFrame(function(){requestAnimationFrame(function(){fl.classList.remove("on")})});
+  setShot(video,video.videoWidth,video.videoHeight,S.facing==="user");
+}
+async function shootOne(){
+  if(busy||!camReady())return;
+  if(active<0){say("네 컷이 모두 찼습니다. 바꿀 컷을 사진에서 눌러 선택하세요.");return}
+  busy=true;await countdown(S.timer);snap();busy=false;ui();progress();
+}
+async function burst(){
+  if(busy||!camReady())return;
+  if(nextEmpty()<0){say("빈 컷이 없습니다. 처음부터를 누르면 새로 찍을 수 있습니다.");return}
+  busy=true;ui();
+  while(nextEmpty()>=0){active=nextEmpty();await countdown(S.timer||3);snap();ui();await wait(500)}
+  busy=false;ui();progress();
+}
+function loadFile(file){
+  return new Promise(function(res){
+    var url=URL.createObjectURL(file),img=new Image();
+    img.onload=function(){res(img);URL.revokeObjectURL(url)};
+    img.onerror=function(){URL.revokeObjectURL(url);res(null)};
+    img.src=url;});
+}
+async function onPhotos(e){
+  var files=Array.prototype.slice.call(e.target.files||[],0,4),bad=0;e.target.value="";
+  for(var i=0;i<files.length;i++){
+    var img=await loadFile(files[i]);
+    if(!img){bad++;continue}
+    if(!setShot(img,img.naturalWidth,img.naturalHeight,false))break;
+  }
+  paint();ui();
+  if(bad)say("열 수 없는 파일이 "+bad+"개 있었습니다. 다시 찍어 주세요.");else progress();
+}
+$("camFile").addEventListener("change",onPhotos);
+strip.addEventListener("click",function(e){
+  if(busy)return;
+  var b=strip.getBoundingClientRect(),x=(e.clientX-b.left)/b.width*strip.width,y=(e.clientY-b.top)/b.height*strip.height,g=geo(strip.width,strip.height);
+  for(var i=0;i<4;i++){var r=g.rects[i];if(x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h){active=i;paint();
+    say((i+1)+"번 컷을 골랐습니다. "+(shots[i]?"새로 찍으면 이 컷이 바뀝니다.":"다음 사진이 여기에 들어갑니다."));return}}
+});
+
+/* ---------- 저장 ---------- */
+var DL=null,dlReady=!(window.claude&&window.claude.use);
+if(!dlReady)window.claude.use("downloads").then(function(d){DL=d;dlReady=true},function(){dlReady=true});
+async function makeFile(){
+  var c=document.createElement("canvas");c.width=OUT_W;c.height=OUT_H;renderStrip(c.getContext("2d"),OUT_W,OUT_H,true);
+  var blob=await new Promise(function(r){c.toBlob(r,"image/jpeg",.92)});
+  if(!blob)throw new Error("blob");
+  var d=new Date(),name="4cut-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+"-"+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+".jpg";
+  return{blob:blob,name:name};
+}
+async function insta(){
+  if(busy||filled()<4)return;busy=true;
+  var fail="이 화면에서는 공유 메뉴를 열 수 없습니다. 저장하기로 사진을 저장한 뒤 인스타그램 앱에서 올려 주세요.";
+  try{
+    var o=await makeFile(),file=new File([o.blob],o.name,{type:"image/jpeg"});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      try{await navigator.share({files:[file]});say("공유 메뉴에서 Instagram을 고르면 스토리나 게시물로 올릴 수 있습니다.")}
+      catch(err){say(err&&err.name==="AbortError"?"공유를 취소했습니다.":fail)}
+    }else say(fail);
+  }catch(e){say("사진을 만들지 못했습니다. 다시 눌러 주세요.")}
+  busy=false;
+}
+async function save(){
+  if(busy||filled()<4)return;busy=true;
+  try{
+    var o=await makeFile(),blob=o.blob,name=o.name;
+    for(var i=0;i<30&&!dlReady;i++)await wait(100);
+    if(DL){
+      try{await DL.save({filename:name,data:blob});say("저장했습니다.")}
+      catch(err){say(err&&err.code==="declined"?"저장을 취소했습니다.":err&&err.code==="rate_limited"?"잠시 뒤에 다시 눌러 주세요.":"이 화면에서는 저장할 수 없습니다. 브라우저에서 페이지를 열어 다시 시도해 주세요.")}
+    }else{
+      var file=new File([blob],name,{type:"image/jpeg"}),done=false;
+      if(navigator.canShare&&navigator.canShare({files:[file]})){
+        try{await navigator.share({files:[file]});done=true;say("공유 메뉴에서 이미지 저장을 누르면 사진 앱에 들어갑니다.")}
+        catch(err){if(err&&err.name==="AbortError"){done=true;say("저장을 취소했습니다.")}}
+      }
+      if(!done){var url=URL.createObjectURL(blob),al=document.createElement("a");al.href=url;al.download=name;document.body.appendChild(al);al.click();al.remove();
+        setTimeout(function(){URL.revokeObjectURL(url)},4000);say("파일로 내려받았습니다.")}
+    }
+  }catch(e){say("저장하지 못했습니다. 다시 눌러 주세요.")}
+  busy=false;
+}
+
+/* ---------- UI ---------- */
+function say(t){$("msg").textContent=t}
+function chipRow(box,items,key,after){
+  box.textContent="";
+  items.forEach(function(it){
+    var b=document.createElement("button");b.type="button";b.className="chip";
+    if(it[2]){var dot=document.createElement("i");dot.style.background=it[2];b.appendChild(dot)}
+    b.appendChild(document.createTextNode(it[1]));
+    b.setAttribute("aria-pressed",String(S[key]===it[0]));
+    b.addEventListener("click",function(){S[key]=it[0];persist();chips();paint()});
+    box.appendChild(b);});
+}
+function chips(){}
+function ui(){
+  var n=filled(),b=$("badge");
+  b.textContent=liveOK?"실시간":n?n+" / 4컷":"예시 화면";b.classList.toggle("live",liveOK);
+  $("shutter").hidden=!liveOK;$("shoot").hidden=liveOK;
+  $("flip").hidden=$("timer").hidden=$("burst").hidden=!liveOK;
+  $("burst").disabled=busy;
+  $("reset").disabled=n===0||busy;
+  $("save").disabled=$("insta").disabled=n<4;
+  $("timer").textContent=S.timer?"타이머 "+S.timer+"초":"타이머 끔";
+  if(!liveOK)paint();
+}
+$("shutter").addEventListener("click",shootOne);
+$("burst").addEventListener("click",burst);
+$("save").addEventListener("click",save);
+$("insta").addEventListener("click",insta);
+$("reset").addEventListener("click",function(){shots=[null,null,null,null];active=0;ui();paint();say("비웠습니다. 1번 컷부터 다시 채웁니다.")});
+$("flip").addEventListener("click",async function(){
+  if(busy)return;S.facing=S.facing==="user"?"environment":"user";persist();
+  if(!(await startCam())){S.facing=S.facing==="user"?"environment":"user";await startCam();say("다른 카메라로 바꾸지 못했습니다.")}});
+$("timer").addEventListener("click",function(){S.timer=S.timer===0?3:S.timer===3?5:0;persist();ui()});
+
+function start(d){
+  d=d||{};["timer"].forEach(function(k){if(k in d)S[k]=d[k]});
+  S.filter="skin";
+  S.color="black";S.caption="";
+  chips();layout();ui();
+  startCam().then(function(ok){liveOK=ok;layout();ui();if(ok){cancelAnimationFrame(raf);loop()}});
+  if(document.fonts&&document.fonts.load){
+    Promise.all([document.fonts.load('300 40px "IBM Plex Sans KR"',"헬스크리스마스"),document.fonts.load('500 40px "IBM Plex Mono"')]).then(paint,function(){});
+  }
+}
+var hot=window.claude&&window.claude.hot;
+if(hot&&hot.snapshot)hot.snapshot(function(){return{filter:S.filter,color:S.color==="custom"?"black":S.color,caption:S.caption,timer:S.timer}});
+if(hot&&hot.ready)hot.ready(start);else start(hot&&hot.data||{});
+})();
+</script>
+</body>
+</html>
