@@ -95,15 +95,32 @@ button,input,label{font:inherit;color:inherit}
     </div>
   </div>
   <div class="finish">
-    <button class="btn" id="reset" type="button" disabled>처음부터 다시찍기</button>
+    <button class="btn" id="reset" type="button" disabled>처음부터 다시 찍기</button>
     <button class="btn primary" id="save" type="button" disabled>저장하기</button>
-    <button class="btn" id="insta" type="button" disabled>인스타 업로드</button>
+    <button class="btn" id="qr" type="button" disabled>QR로 저장</button>
   </div>
   <p id="msg" aria-live="polite"></p>
 </aside>
 
 </div>
 
+<style>
+.qrwrap{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:rgba(10,4,5,.82)}
+.qrcard{width:min(440px,100%);background:#fbf7ef;color:#2b1a1a;border-radius:18px;padding:26px 24px 22px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.qrcard h2{margin:0;font-size:22px;font-weight:600}
+.qrcard p{margin:0;font-size:15px;line-height:1.5;color:#5a4444}
+#qrCanvas{width:min(300px,70vw);height:auto;aspect-ratio:1;image-rendering:pixelated;background:#fff;border-radius:8px}
+.qrcard .btn{background:#9c1f27;border-color:#9c1f27;color:#fff;min-width:140px}
+</style>
+<div class="qrwrap" id="qrWrap" role="dialog" aria-modal="true" aria-labelledby="qrTitle" hidden>
+  <div class="qrcard">
+    <h2 id="qrTitle">QR로 사진 받기</h2>
+    <canvas id="qrCanvas" width="600" height="600" hidden></canvas>
+    <p id="qrText">사진을 올리는 중입니다.</p>
+    <button class="btn" id="qrClose" type="button">닫기</button>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script>
 (function(){
 "use strict";
@@ -284,12 +301,12 @@ function layout(){
       bh=stage.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom);
   if(bw<=0||bh<=0)return;
   var dpr=Math.min(window.devicePixelRatio||1,2),gap=18;
-  var R=OUT_W/OUT_H,sh=bh,sw=sh*R,maxSw=liveOK?bw*.4:bw;
+  var R=OUT_W/OUT_H,sh=bh,sw=sh*R,maxSw=bw;
   if(sw>maxSw){sw=maxSw;sh=sw/R}
   strip.style.width=Math.floor(sw)+"px";strip.style.height=Math.floor(sh)+"px";
   var k=Math.min(dpr,1500/sh);strip.width=Math.max(2,Math.round(sw*k));strip.height=Math.max(2,Math.round(sh*k));
-  live.hidden=!liveOK;
-  if(liveOK){
+  live.hidden=true;
+  if(false){
     var lw=Math.min(bw-sw-gap,bh*SLOT_ASPECT),lh=lw/SLOT_ASPECT;
     live.style.width=Math.floor(lw)+"px";live.style.height=Math.floor(lh)+"px";
     var k2=Math.min(dpr,1100/lw);live.width=Math.max(2,Math.round(lw*k2));live.height=Math.max(2,Math.round(lh*k2));
@@ -317,11 +334,11 @@ function setShot(el,w,h,mirror){
   c.width=Math.round(w*k);c.height=Math.round(h*k);var x=c.getContext("2d");
   if(mirror){x.translate(c.width,0);x.scale(-1,1)}
   x.drawImage(el,0,0,c.width,c.height);
-  shots[i]=c;active=nextEmpty();return true;
+  shots[i]=c;qrUrl="";active=nextEmpty();return true;
 }
 function progress(){
   var n=filled();
-  say(n===4?"네 컷이 모두 찼습니다. 저장하거나, 바꿀 컷을 눌러 다시 찍으세요.":n+" / 4컷. 주황 테두리 컷이 다음에 채워집니다.");
+  say(n===4?"네 컷이 모두 찼습니다. 저장하거나, 바꿀 컷을 눌러 다시 찍으세요.":n+" / 4컷. 흰 테두리 컷이 다음에 채워집니다.");
 }
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
 async function countdown(sec){var cnt=$("count");for(var t=sec;t>0;t--){cnt.hidden=false;cnt.textContent=t;await wait(1000)}cnt.hidden=true}
@@ -376,16 +393,33 @@ async function makeFile(){
   var d=new Date(),name="4cut-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+"-"+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+".jpg";
   return{blob:blob,name:name};
 }
-async function insta(){
-  if(busy||filled()<4)return;busy=true;
-  var fail="이 화면에서는 공유 메뉴를 열 수 없습니다. 저장하기로 사진을 저장한 뒤 인스타그램 앱에서 올려 주세요.";
+/* ---------- QR로 저장: 사진을 Cloudinary에 올리고 그 주소를 QR로 보여 준다 ---------- */
+/* 아래 두 값에 Cloudinary의 Cloud name과 unsigned 업로드 프리셋 이름을 넣으면 동작한다. */
+var QR_CONFIG={cloudName:"yqztke64",uploadPreset:"cave_xmas_2026"};
+var qrUrl="";
+function qrShow(text,url){
+  var cv=$("qrCanvas");$("qrText").textContent=text;cv.hidden=!url;$("qrWrap").hidden=false;
+  if(!url)return;
+  var q=window.qrcode(0,"M");q.addData(url);q.make();
+  var n=q.getModuleCount(),m=4,cell=Math.floor(cv.width/(n+m*2)),off=Math.floor((cv.width-cell*n)/2),x=cv.getContext("2d");
+  x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height);x.fillStyle="#000";
+  for(var r=0;r<n;r++)for(var c=0;c<n;c++)if(q.isDark(r,c))x.fillRect(off+c*cell,off+r*cell,cell,cell);
+}
+async function qrSave(){
+  if(busy||filled()<4)return;
+  if(!QR_CONFIG.cloudName||!QR_CONFIG.uploadPreset){say("QR 저장은 아직 설정 전입니다. 사진 저장소 설정값을 넣어야 동작합니다.");return}
+  if(!window.qrcode){say("QR을 만들 준비가 안 됐습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");return}
+  var done="휴대폰 카메라로 QR을 찍으면 사진이 열립니다. 사진을 길게 눌러 저장하세요.";
+  if(qrUrl){qrShow(done,qrUrl);return}
+  busy=true;qrShow("사진을 올리는 중입니다. 잠시만 기다려 주세요.","");
   try{
-    var o=await makeFile(),file=new File([o.blob],o.name,{type:"image/jpeg"});
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      try{await navigator.share({files:[file]});say("공유 메뉴에서 Instagram을 고르면 스토리나 게시물로 올릴 수 있습니다.")}
-      catch(err){say(err&&err.name==="AbortError"?"공유를 취소했습니다.":fail)}
-    }else say(fail);
-  }catch(e){say("사진을 만들지 못했습니다. 다시 눌러 주세요.")}
+    var o=await makeFile(),fd=new FormData();
+    fd.append("file",o.blob,o.name);fd.append("upload_preset",QR_CONFIG.uploadPreset);
+    var res=await fetch("https://api.cloudinary.com/v1_1/"+encodeURIComponent(QR_CONFIG.cloudName)+"/image/upload",{method:"POST",body:fd});
+    var j=await res.json();
+    if(!res.ok||!j.secure_url)throw new Error(j&&j.error&&j.error.message||"upload");
+    qrUrl=j.secure_url;qrShow(done,qrUrl);
+  }catch(e){qrShow("사진을 올리지 못했습니다. 인터넷 연결을 확인한 뒤 닫고 다시 눌러 주세요.","")}
   busy=false;
 }
 async function save(){
@@ -429,15 +463,27 @@ function ui(){
   $("flip").hidden=$("timer").hidden=$("burst").hidden=!liveOK;
   $("burst").disabled=busy;
   $("reset").disabled=n===0||busy;
-  $("save").disabled=$("insta").disabled=n<4;
+  $("save").disabled=$("qr").disabled=n<4;
   $("timer").textContent=S.timer?"타이머 "+S.timer+"초":"타이머 끔";
   if(!liveOK)paint();
 }
 $("shutter").addEventListener("click",shootOne);
 $("burst").addEventListener("click",burst);
 $("save").addEventListener("click",save);
-$("insta").addEventListener("click",insta);
-$("reset").addEventListener("click",function(){shots=[null,null,null,null];active=0;ui();paint();say("비웠습니다. 1번 컷부터 다시 채웁니다.")});
+$("qr").addEventListener("click",qrSave);
+$("qrClose").addEventListener("click",function(){if(!busy)$("qrWrap").hidden=true});
+addEventListener("keydown",function(e){if(e.key==="Escape"&&!busy)$("qrWrap").hidden=true});
+/* 블루투스 리모컨: 키보드 신호(Enter, Space 등)를 보내는 버튼을 누르면 한 컷 촬영 */
+addEventListener("keydown",function(e){
+  var k=e.key;
+  if(k!=="Enter"&&k!==" "&&k!=="Spacebar"&&k!=="AudioVolumeUp"&&k!=="AudioVolumeDown"&&k!=="ArrowUp")return;
+  if(e.repeat){e.preventDefault();return}
+  if(!$("qrWrap").hidden||!liveOK)return;
+  e.preventDefault();
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  shootOne();
+});
+$("reset").addEventListener("click",function(){shots=[null,null,null,null];qrUrl="";active=0;ui();paint();say("비웠습니다. 1번 컷부터 다시 채웁니다.")});
 $("flip").addEventListener("click",async function(){
   if(busy)return;S.facing=S.facing==="user"?"environment":"user";persist();
   if(!(await startCam())){S.facing=S.facing==="user"?"environment":"user";await startCam();say("다른 카메라로 바꾸지 못했습니다.")}});
@@ -445,7 +491,7 @@ $("timer").addEventListener("click",function(){S.timer=S.timer===0?3:S.timer===3
 
 function start(d){
   d=d||{};["timer"].forEach(function(k){if(k in d)S[k]=d[k]});
-  S.filter="skin";
+  S.filter="none";
   S.color="black";S.caption="";
   chips();layout();ui();
   startCam().then(function(ok){liveOK=ok;layout();ui();if(ok){cancelAnimationFrame(raf);loop()}});
