@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>프레임 카메라</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="크리스마스 네컷">
+<title>케이브짐 인생네컷</title>
 <meta name="claude:search" content="아이패드용 네컷 프레임 카메라 웹앱. 사진 네 장을 찍어 2x2 세로형 네컷 사진에 채우고 빨간 크리스마스 프레임(눈 도트와 눈사람, 트리, 선물 패턴)의 JPG 한 장으로 저장한다. 짙은 빨강 카메라 화면에 네컷 미리보기와 조작 패널이 놓인 구성. 포토부스, 네컷 사진 스타일 촬영 도구.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+KR:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -82,6 +86,7 @@ button,input,label{font:inherit;color:inherit}
 <aside class="panel">
   <div class="actions">
     <div class="side">
+      <button class="btn" id="fs" type="button" hidden>전체화면</button>
       <button class="btn" id="flip" type="button" hidden>전환</button>
       <button class="btn" id="timer" type="button" hidden>타이머 3초</button>
     </div>
@@ -473,6 +478,23 @@ $("save").addEventListener("click",save);
 $("qr").addEventListener("click",qrSave);
 $("qrClose").addEventListener("click",function(){if(!busy)$("qrWrap").hidden=true});
 addEventListener("keydown",function(e){if(e.key==="Escape"&&!busy)$("qrWrap").hidden=true});
+/* 전체화면: 지원하는 브라우저에서만 버튼을 보여 준다 */
+(function(){
+  var el=document.documentElement,btn=$("fs");
+  var req=el.requestFullscreen||el.webkitRequestFullscreen,exit=document.exitFullscreen||document.webkitExitFullscreen;
+  var can=req&&(document.fullscreenEnabled||document.webkitFullscreenEnabled)&&!(navigator.standalone);
+  function cur(){return document.fullscreenElement||document.webkitFullscreenElement}
+  function sync(){btn.textContent=cur()?"전체화면 끝내기":"전체화면"}
+  if(!can)return;
+  btn.hidden=false;
+  btn.addEventListener("click",function(){
+    try{
+      var p=cur()?exit.call(document):req.call(el);
+      if(p&&p.catch)p.catch(function(){say("이 브라우저에서는 전체화면으로 바꿀 수 없습니다.")});
+    }catch(e){say("이 브라우저에서는 전체화면으로 바꿀 수 없습니다.")}
+  });
+  document.addEventListener("fullscreenchange",sync);document.addEventListener("webkitfullscreenchange",sync);
+})();
 /* 블루투스 리모컨: 키보드 신호(Enter, Space 등)를 보내는 버튼을 누르면 한 컷 촬영 */
 addEventListener("keydown",function(e){
   var k=e.key;
